@@ -17,7 +17,7 @@ daemon'u, LACT'ın kaynak kodundan GUI'siz derlenip pakete eklenir; resmi `lact`
 Resmi `lact` kuruluysa pacman kaldırmayı sorar. `/etc/lact/config.yaml` korunur, eski
 ayarların aynen devam eder.
 
-## or run without insatll
+## veya kurulum yapmadan çalıştır
     sudo pacman -S pyside6
     python lact_qt.py
 
