@@ -27,13 +27,15 @@ source=("LACT-${_lactver}.tar.gz::https://github.com/ilya-zlobintsev/LACT/archiv
         'prefs.py'
         'service.py'
         'profile_io.py'
+        'i18n.py'
+        'lang_en.py'
         'lactd.service'
         'lact-qt.desktop'
         'lact-qt.svg'
         'lact-qt')
 # 'updpkgsums' (pacman-contrib) bu değerleri gerçek sağlama toplamlarıyla doldurur;
 # install.sh bunu otomatik yapar.
-sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
+sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
 
 build() {
   cd "LACT-${_lactver}"
@@ -44,7 +46,7 @@ build() {
 package() {
   # --- Qt arayüzü ---
   install -d "$pkgdir/usr/lib/$pkgname"
-  install -m644 lact_qt.py extra_pages.py logic.py curve.py lact_client.py ui_common.py prefs.py service.py profile_io.py \
+  install -m644 lact_qt.py extra_pages.py logic.py curve.py lact_client.py ui_common.py prefs.py service.py profile_io.py i18n.py lang_en.py \
     -t "$pkgdir/usr/lib/$pkgname"
   install -Dm755 lact-qt "$pkgdir/usr/bin/lact-qt"
   install -Dm644 lact-qt.desktop "$pkgdir/usr/share/applications/lact-qt.desktop"

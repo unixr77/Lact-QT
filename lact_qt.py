@@ -9,13 +9,14 @@ bütünüyle geri yazılır, bu yüzden bilmediğimiz anahtarlar korunur.
 import argparse
 import copy
 import math
+import os
 import sys
 
-from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QLibraryInfo, QLocale, QPointF, QRectF, Qt, QTimer, QTranslator, Signal
 from PySide6.QtGui import QColor, QIcon, QKeySequence, QPainter, QPalette, QPen
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout,
-    QGroupBox, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QProgressBar,
+    QGroupBox, QHBoxLayout, QLabel, QMainWindow, QProgressBar,
     QInputDialog, QMenu, QPushButton, QScrollArea, QSizePolicy, QSlider, QSpinBox,
     QTabWidget, QToolButton, QVBoxLayout, QWidget,
 )
@@ -29,13 +30,16 @@ from lact_client import DEFAULT_SOCKET, LactClient, LactError, is_tcp_address, w
 from logic import VERSION, display_rows, temp_label
 from prefs import Prefs
 from service import ServiceController, wait_for_socket
-from ui_common import DASH, confirm, dig, gib, group, waiting
+from i18n import LANGUAGES, language, tr
+from ui_common import (
+    DASH, confirm, dig, gib, group, show_error, show_info, show_warning, waiting,
+)
 
 LEVELS = ["auto", "low", "high", "manual"]
 POLL_MS = 1000
 PROCESS_POLL_MS = 3000
 
-FAN_MODES = ["Otomatik (sürücü)", "Statik hız", "Özel eğri"]
+FAN_MODES = [tr("Otomatik (sürücü)"), tr("Statik hız"), tr("Özel eğri")]
 DEFAULT_FAN = {
     "mode": "curve", "static_speed": 1.0, "temperature_key": "edge",
     "interval_ms": 500, "curve": dict(DEFAULT_CURVE),
@@ -43,11 +47,11 @@ DEFAULT_FAN = {
 }
 # (config anahtarı, device_stats'taki pmfw_info anahtarı, başlık, birim)
 PMFW_ROWS = [
-    ("acoustic_limit", "acoustic_limit", "Akustik limit", " RPM"),
-    ("acoustic_target", "acoustic_target", "Akustik hedef", " RPM"),
-    ("target_temperature", "target_temp", "Hedef sıcaklık", " °C"),
-    ("minimum_pwm", "minimum_pwm", "Asgari fan hızı", " %"),
-    ("zero_rpm_threshold", "zero_rpm_temperature", "Zero RPM sıcaklığı", " °C"),
+    ("acoustic_limit", "acoustic_limit", tr("Akustik limit"), " RPM"),
+    ("acoustic_target", "acoustic_target", tr("Akustik hedef"), " RPM"),
+    ("target_temperature", "target_temp", tr("Hedef sıcaklık"), " °C"),
+    ("minimum_pwm", "minimum_pwm", tr("Asgari fan hızı"), " %"),
+    ("zero_rpm_threshold", "zero_rpm_temperature", tr("Zero RPM sıcaklığı"), " °C"),
 ]
 
 
@@ -67,7 +71,7 @@ class OptionalValue(QWidget):
         super().__init__()
         lay = QHBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
-        self.check = QCheckBox("Özel değer")
+        self.check = QCheckBox(tr("Özel değer"))
         self.slider = QSlider(Qt.Orientation.Horizontal)
         self.spin = QSpinBox()
         self.spin.setSuffix(suffix)
@@ -116,36 +120,36 @@ class InfoPage(QScrollArea):
 
         body = QWidget()
         lay = QVBoxLayout(body)
-        lay.addWidget(group("Ekran kartı", [
+        lay.addWidget(group(tr("Ekran kartı"), [
             ("Model", drm.get("device_name", DASH)),
-            ("Kart üreticisi", dig(pci, "subsystem_pci_info", "vendor", default=DASH)),
-            ("PCI kimliği", "{}:{}".format(
+            (tr("Kart üreticisi"), dig(pci, "subsystem_pci_info", "vendor", default=DASH)),
+            (tr("PCI kimliği"), "{}:{}".format(
                 dig(pci, "device_pci_info", "vendor_id", default="?"),
                 dig(pci, "device_pci_info", "model_id", default="?"))),
-            ("Sürücü", info.get("driver", DASH)),
+            (tr("Sürücü"), info.get("driver", DASH)),
             ("VBIOS", info.get("vbios_version", DASH)),
-            ("Mimari", "{} ({})".format(drm.get("asic_name", DASH),
+            (tr("Mimari"), "{} ({})".format(drm.get("asic_name", DASH),
                                         drm.get("chip_class", DASH))),
-            ("Hesaplama birimi", drm.get("compute_units", DASH)),
+            (tr("Hesaplama birimi"), drm.get("compute_units", DASH)),
         ]))
-        lay.addWidget(group("Bellek ve veri yolu", [
+        lay.addWidget(group(tr("Bellek ve veri yolu"), [
             ("VRAM", "{} ({})".format(drm.get("vram_type", DASH), vram_vendor)),
-            ("Bellek yolu", "{} bit".format(drm.get("vram_bit_width", DASH))),
-            ("Azami bant genişliği", "{} GB/s".format(drm.get("vram_max_bw", DASH))),
-            ("Resizable BAR", DASH if rebar is None else ("Açık" if rebar else "Kapalı")),
-            ("PCIe bağlantısı", "{} x{}  (azami {} x{})".format(
+            (tr("Bellek yolu"), "{} bit".format(drm.get("vram_bit_width", DASH))),
+            (tr("Azami bant genişliği"), "{} GB/s".format(drm.get("vram_max_bw", DASH))),
+            ("Resizable BAR", DASH if rebar is None else (tr("Açık") if rebar else tr("Kapalı"))),
+            (tr("PCIe bağlantısı"), "{} x{}  (azami {} x{})".format(
                 link.get("current_speed", DASH), link.get("current_width", DASH),
                 link.get("max_speed", DASH), link.get("max_width", DASH))),
         ]))
         if vk:
             drv = vk.get("driver") or {}
             lay.addWidget(group("Vulkan", [
-                ("Aygıt", vk.get("device_name", DASH)),
-                ("API sürümü", vk.get("api_version", DASH)),
-                ("Sürücü", "{} — {}".format(drv.get("name", DASH), drv.get("info", DASH))),
+                (tr("Aygıt"), vk.get("device_name", DASH)),
+                (tr("API sürümü"), vk.get("api_version", DASH)),
+                (tr("Sürücü"), "{} — {}".format(drv.get("name", DASH), drv.get("info", DASH))),
             ]))
             if self._on_vulkan:
-                btn = QPushButton("Vulkan ayrıntıları…")
+                btn = QPushButton(tr("Vulkan ayrıntıları…"))
                 btn.clicked.connect(self._on_vulkan)
                 row = QHBoxLayout()
                 row.addStretch(1)
@@ -154,18 +158,18 @@ class InfoPage(QScrollArea):
         if cl:
             lay.addWidget(group("OpenCL", [
                 ("Platform", cl.get("platform_name", DASH)),
-                ("Sürüm", str(cl.get("version", DASH)).strip()),
-                ("Genel bellek", gib(cl.get("global_memory"))),
+                (tr("Sürüm"), str(cl.get("version", DASH)).strip()),
+                (tr("Genel bellek"), gib(cl.get("global_memory"))),
             ]))
         od = system.get("amdgpu_overdrive_enabled")
         shown = display_rows(displays)
         if shown:
-            lay.addWidget(group("Ekranlar", shown))
-        lay.addWidget(group("Yazılım", [
+            lay.addWidget(group(tr("Ekranlar"), shown))
+        lay.addWidget(group(tr("Yazılım"), [
             ("LACT", "{} ({})".format(system.get("version", DASH), system.get("commit", DASH))),
-            ("Dağıtım", system.get("distro", DASH)),
-            ("Çekirdek", system.get("kernel_version", DASH)),
-            ("Overdrive", DASH if od is None else ("Etkin" if od else "Kapalı")),
+            (tr("Dağıtım"), system.get("distro", DASH)),
+            (tr("Çekirdek"), system.get("kernel_version", DASH)),
+            ("Overdrive", DASH if od is None else (tr("Etkin") if od else tr("Kapalı"))),
         ]))
         lay.addStretch(1)
         self.setWidget(body)  # eski gövdeyi Qt siler
@@ -177,32 +181,32 @@ class StatsPage(QWidget):
         super().__init__()
         outer = QVBoxLayout(self)
 
-        load_box = QGroupBox("Yük")
+        load_box = QGroupBox(tr("Yük"))
         load = QFormLayout(load_box)
         self.busy = QProgressBar()
         self.busy.setRange(0, 100)
         self.vram = QProgressBar()
         self.vram.setRange(0, 100)
         self.power = QProgressBar()
-        load.addRow("GPU kullanımı:", self.busy)
+        load.addRow(tr("GPU kullanımı:"), self.busy)
         load.addRow("VRAM:", self.vram)
-        load.addRow("Güç:", self.power)
+        load.addRow(tr("Güç:"), self.power)
         outer.addWidget(load_box)
 
-        misc_box = QGroupBox("Saatler ve durum")
+        misc_box = QGroupBox(tr("Saatler ve durum"))
         misc = QFormLayout(misc_box)
         self.gpu_clock = QLabel(DASH)
         self.vram_clock = QLabel(DASH)
         self.voltage = QLabel(DASH)
         self.fan = QLabel(DASH)
         self.throttle = QLabel(DASH)
-        for name, widget in (("GPU saati", self.gpu_clock), ("VRAM saati", self.vram_clock),
-                             ("GPU voltajı", self.voltage), ("Fan", self.fan),
-                             ("Kısılma", self.throttle)):
+        for name, widget in ((tr("GPU saati"), self.gpu_clock), (tr("VRAM saati"), self.vram_clock),
+                             (tr("GPU voltajı"), self.voltage), (tr("Fan"), self.fan),
+                             (tr("Kısılma"), self.throttle)):
             misc.addRow(f"{name}:", widget)
         outer.addWidget(misc_box)
 
-        temp_box = QGroupBox("Sıcaklıklar")
+        temp_box = QGroupBox(tr("Sıcaklıklar"))
         self.temp_form = QFormLayout(temp_box)
         self.temp_rows = {}
         outer.addWidget(temp_box)
@@ -230,20 +234,20 @@ class StatsPage(QWidget):
         self.power.setFormat(f"{avg:.0f} W / {cap:.0f} W")
 
         clk = dig(s, "clockspeed", default={})
-        self.gpu_clock.setText("{} MHz (hedef {} MHz)".format(
+        self.gpu_clock.setText(tr("{} MHz (hedef {} MHz)").format(
             clk.get("gpu_clockspeed", DASH), clk.get("target_gpu_clockspeed", DASH)))
         self.vram_clock.setText("{} MHz".format(clk.get("vram_clockspeed", DASH)))
         self.voltage.setText("{} mV".format(dig(s, "voltage", "gpu", default=DASH)))
 
         fan = dig(s, "fan", default={})
-        mode = "özel kontrol" if fan.get("control_enabled") else "sürücü kontrolünde"
+        mode = tr("özel kontrol") if fan.get("control_enabled") else tr("sürücü kontrolünde")
         rpm, pwm = fan.get("speed_current"), fan.get("pwm_current")
         self.fan.setText("{} ({}){}".format(
             f"{rpm} RPM" if rpm is not None else DASH, mode,
             f", PWM {pwm}" if pwm is not None else ""))
 
         thr = s.get("throttle_info") or {}
-        self.throttle.setText(", ".join(f"{k}: {v}" for k, v in thr.items()) if thr else "Yok")
+        self.throttle.setText(", ".join(f"{k}: {v}" for k, v in thr.items()) if thr else tr("Yok"))
 
         for name, t in (s.get("temps") or {}).items():
             label = self.temp_rows.get(name)
@@ -254,7 +258,7 @@ class StatsPage(QWidget):
             cur, crit = t.get("current"), t.get("crit")
             text = f"{cur:.0f} °C" if isinstance(cur, (int, float)) else DASH
             if isinstance(crit, (int, float)):
-                text += f"   (kritik {crit:.0f} °C)"
+                text += tr("   (kritik {0:.0f} °C)").format(crit)
             label.setText(text)
 
 
@@ -266,7 +270,7 @@ class PerfPage(QWidget):
         super().__init__()
         outer = QVBoxLayout(self)
 
-        cap_box = QGroupBox("Güç sınırı")
+        cap_box = QGroupBox(tr("Güç sınırı"))
         cap_form = QFormLayout(cap_box)
         self.cap_slider = QSlider(Qt.Orientation.Horizontal)
         self.cap_spin = QSpinBox()
@@ -274,18 +278,18 @@ class PerfPage(QWidget):
         row = QHBoxLayout()
         row.addWidget(self.cap_slider, 1)
         row.addWidget(self.cap_spin)
-        cap_form.addRow("Sınır:", row)
+        cap_form.addRow(tr("Sınır:"), row)
         self.cap_note = QLabel()
         cap_form.addRow("", self.cap_note)
         self.cap_slider.valueChanged.connect(self.cap_spin.setValue)
         self.cap_spin.valueChanged.connect(self.cap_slider.setValue)
         outer.addWidget(cap_box)
 
-        lvl_box = QGroupBox("Performans seviyesi")
+        lvl_box = QGroupBox(tr("Performans seviyesi"))
         lvl_form = QFormLayout(lvl_box)
         self.level = QComboBox()
         self.level.addItems(LEVELS)
-        lvl_form.addRow("Seviye:", self.level)
+        lvl_form.addRow(tr("Seviye:"), self.level)
         outer.addWidget(lvl_box)
 
 
@@ -300,7 +304,7 @@ class PerfPage(QWidget):
         self.cap_spin.setValue(int(round(current)))  # kaydırıcıyı da günceller
         default = power.get("cap_default")
         self.cap_note.setText(
-            f"Aralık: {lo}–{hi} W" + (f", varsayılan: {default:.0f} W" if default else ""))
+            tr("Aralık: {0}–{1} W").format(lo, hi) + (tr(", varsayılan: {0:.0f} W").format(default) if default else ""))
 
         level = config.get("performance_level") or stats.get("performance_level") or "auto"
         if self.level.findText(level) < 0:
@@ -324,7 +328,7 @@ class OcPage(QWidget):
         self.status = QLabel(DASH)
         outer.addWidget(self.status)
 
-        box = QGroupBox("Saat ve voltaj")
+        box = QGroupBox(tr("Saat ve voltaj"))
         form = QFormLayout(box)
         self.sclk = OptionalValue(" MHz")
         self.volt = OptionalValue(" mV")
@@ -332,15 +336,15 @@ class OcPage(QWidget):
         self.sclk_hint = QLabel()
         self.volt_hint = QLabel()
         self.mem_hint = QLabel()
-        form.addRow("GPU saat ofseti:", self.sclk)
+        form.addRow(tr("GPU saat ofseti:"), self.sclk)
         form.addRow("", self.sclk_hint)
-        form.addRow("Voltaj ofseti:", self.volt)
+        form.addRow(tr("Voltaj ofseti:"), self.volt)
         form.addRow("", self.volt_hint)
-        form.addRow("Azami VRAM saati:", self.mem)
+        form.addRow(tr("Azami VRAM saati:"), self.mem)
         form.addRow("", self.mem_hint)
         outer.addWidget(box)
 
-        outer.addWidget(QLabel("Özel değer kutusunun işaretini kaldırmak ayarı varsayılana döndürür."))
+        outer.addWidget(QLabel(tr("Özel değer kutusunun işaretini kaldırmak ayarı varsayılana döndürür.")))
 
     def load(self, config, clocks, ratio, overdrive):
         self._config = copy.deepcopy(config)
@@ -363,18 +367,18 @@ class OcPage(QWidget):
             widget.setEnabled(ok)
             if ok:
                 widget.configure(limits["min"], limits["max"], value, default)
-                hint.setText(f"Aralık: {limits['min']} … {limits['max']} {unit}")
+                hint.setText(tr("Aralık: {0} … {1} {2}").format(limits['min'], limits['max'], unit))
             else:
                 widget.configure(0, 0, None, 0)
-                hint.setText("Bu kartta desteklenmiyor")
+                hint.setText(tr("Bu kartta desteklenmiyor"))
         if ratio and ratio != 1:
-            self.mem_hint.setText(self.mem_hint.text() + f"   (efektif hız ≈ ×{ratio:g})")
+            self.mem_hint.setText(self.mem_hint.text() + tr("   (efektif hız ≈ ×{0:g})").format(ratio))
 
         if not data:
-            self.status.setText("Saat tablosu okunamadı.\nOverdrive kapalı olabilir.")
+            self.status.setText(tr("Saat tablosu okunamadı.\nOverdrive kapalı olabilir."))
         else:
             self.status.setText(
-                "Şu an etkin:  GPU ofseti {} MHz  •  voltaj ofseti {} mV  •  azami VRAM {} MHz".format(
+                tr("Şu an etkin:  GPU ofseti {} MHz  •  voltaj ofseti {} mV  •  azami VRAM {} MHz").format(
                     data.get("sclk_offset", DASH), data.get("voltage_offset", DASH),
                     dig(data, "current_mclk_range", "max", default=DASH)))
 
@@ -490,7 +494,7 @@ class CurveEditor(QWidget):
             p.setPen(QPen(text, 1, Qt.PenStyle.DashLine))
             p.drawLine(QPointF(x, r.top()), QPointF(x, r.bottom()))
             p.drawText(QPointF(x + 4, r.top() + 12),
-                       f"şu an {self.current_temp:.0f}° → %{m.speed_at(self.current_temp) * 100:.0f}")
+                       tr("şu an {0:.0f}° → %{1:.0f}").format(self.current_temp, m.speed_at(self.current_temp) * 100))
 
         for i, pt in enumerate(pts):
             p.setPen(QPen(accent, 2))
@@ -561,24 +565,24 @@ class FanPage(QScrollArea):
         body = QWidget()
         outer = QVBoxLayout(body)
 
-        mode_box = QGroupBox("Fan kontrolü")
+        mode_box = QGroupBox(tr("Fan kontrolü"))
         mode_form = QFormLayout(mode_box)
         self.mode = QComboBox()
         self.mode.addItems(FAN_MODES)
         self.mode.currentIndexChanged.connect(self._mode_changed)
         self.live = QLabel(DASH)
-        mode_form.addRow("Mod:", self.mode)
-        mode_form.addRow("Şu an:", self.live)
+        mode_form.addRow(tr("Mod:"), self.mode)
+        mode_form.addRow(tr("Şu an:"), self.live)
         self.fan_warn = QLabel("")
         mode_form.addRow("", self.fan_warn)
         outer.addWidget(mode_box)
 
-        self.curve_box = QGroupBox("Özel eğri")
+        self.curve_box = QGroupBox(tr("Özel eğri"))
         curve_lay = QVBoxLayout(self.curve_box)
         self.curve = CurveEditor()
         curve_lay.addWidget(self.curve)
         self.curve_hint = QLabel(
-            "Sürükle: taşı  •  boş yere çift tıkla: nokta ekle  •  sağ tık ya da Delete: sil")
+            tr("Sürükle: taşı  •  boş yere çift tıkla: nokta ekle  •  sağ tık ya da Delete: sil"))
         curve_lay.addWidget(self.curve_hint)
         form = QFormLayout()
         self.temp_key = QComboBox()
@@ -593,14 +597,14 @@ class FanPage(QScrollArea):
         self.threshold = QSpinBox()
         self.threshold.setRange(0, 20)
         self.threshold.setSuffix(" °C")
-        form.addRow("Sıcaklık sensörü:", self.temp_key)
-        form.addRow("Güncelleme aralığı:", self.interval)
-        form.addRow("Yavaşlama gecikmesi:", self.spindown)
-        form.addRow("Değişim eşiği:", self.threshold)
+        form.addRow(tr("Sıcaklık sensörü:"), self.temp_key)
+        form.addRow(tr("Güncelleme aralığı:"), self.interval)
+        form.addRow(tr("Yavaşlama gecikmesi:"), self.spindown)
+        form.addRow(tr("Değişim eşiği:"), self.threshold)
         curve_lay.addLayout(form)
         outer.addWidget(self.curve_box)
 
-        self.static_box = QGroupBox("Statik hız")
+        self.static_box = QGroupBox(tr("Statik hız"))
         static_form = QFormLayout(self.static_box)
         self.static_slider = QSlider(Qt.Orientation.Horizontal)
         self.static_spin = QSpinBox()
@@ -608,14 +612,14 @@ class FanPage(QScrollArea):
         row = QHBoxLayout()
         row.addWidget(self.static_slider, 1)
         row.addWidget(self.static_spin)
-        static_form.addRow("Hız:", row)
+        static_form.addRow(tr("Hız:"), row)
         self.static_slider.valueChanged.connect(self.static_spin.setValue)
         self.static_spin.valueChanged.connect(self.static_slider.setValue)
         outer.addWidget(self.static_box)
 
-        self.pmfw_box = QGroupBox("Sürücü (PMFW) ayarları")
+        self.pmfw_box = QGroupBox(tr("Sürücü (PMFW) ayarları"))
         pmfw_form = QFormLayout(self.pmfw_box)
-        self.zero_rpm = QCheckBox("Zero RPM (düşük sıcaklıkta fan durur)")
+        self.zero_rpm = QCheckBox(tr("Zero RPM (düşük sıcaklıkta fan durur)"))
         pmfw_form.addRow(self.zero_rpm)
         self.pmfw_widgets = {}
         for key, _stat, title, unit in PMFW_ROWS:
@@ -623,8 +627,8 @@ class FanPage(QScrollArea):
             self.pmfw_widgets[key] = widget
             pmfw_form.addRow(f"{title}:", widget)
         pmfw_form.addRow(QLabel(
-            "Özel eğri ya da statik hız seçiliyse bu ayarlar uygulanmaz."))
-        self.pmfw_reset = QPushButton("Sürücü ayarlarını sıfırla")
+            tr("Özel eğri ya da statik hız seçiliyse bu ayarlar uygulanmaz.")))
+        self.pmfw_reset = QPushButton(tr("Sürücü ayarlarını sıfırla"))
         if on_reset_pmfw:
             self.pmfw_reset.clicked.connect(on_reset_pmfw)
         pmfw_form.addRow(self.pmfw_reset)
@@ -632,8 +636,8 @@ class FanPage(QScrollArea):
 
         buttons = QHBoxLayout()
         buttons.addStretch(1)
-        self.reload_btn = QPushButton("Geri yükle")
-        self.apply_btn = QPushButton("Uygula")
+        self.reload_btn = QPushButton(tr("Geri yükle"))
+        self.apply_btn = QPushButton(tr("Uygula"))
         self.reload_btn.clicked.connect(on_reload)
         self.apply_btn.clicked.connect(self._apply)
         buttons.addWidget(self.reload_btn)
@@ -665,12 +669,12 @@ class FanPage(QScrollArea):
         fixed = "HasPmfw" in flags
         self.curve.model.fixed_count = 5 if fixed else None
         self.curve_hint.setText(
-            "Sürükle: noktaları taşı  •  bu kartta eğri tam 5 noktalı olmalı (nokta eklenemez/silinemez)"
+            tr("Sürükle: noktaları taşı  •  bu kartta eğri tam 5 noktalı olmalı (nokta eklenemez/silinemez)")
             if fixed else
-            "Sürükle: taşı  •  boş yere çift tıkla: nokta ekle  •  sağ tık ya da Delete: sil")
+            tr("Sürükle: taşı  •  boş yere çift tıkla: nokta ekle  •  sağ tık ya da Delete: sil"))
         self.fan_warn.setText(
             "" if (not flags or "ConfigurableFanControl" in flags) else
-            "Uyarı: bu kartta özel fan kontrolü yapılandırılamıyor görünüyor (Overdrive kapalı olabilir).")
+            tr("Uyarı: bu kartta özel fan kontrolü yapılandırılamıyor görünüyor (Overdrive kapalı olabilir)."))
         self.fan_warn.setVisible(bool(self.fan_warn.text()))
         self.curve.model.set_limits(t_lo, t_hi, s_min, s_max)
         self.curve.model.load(self._settings.get("curve"))
@@ -712,7 +716,7 @@ class FanPage(QScrollArea):
     def update_live(self, stats):
         fan = dig(stats, "fan", default={})
         rpm, pwm = fan.get("speed_current"), fan.get("pwm_current")
-        self.live.setText("{} RPM  (PWM {})".format(
+        self.live.setText(tr("{} RPM  (PWM {})").format(
             DASH if rpm is None else rpm, DASH if pwm is None else pwm))
         key = self.temp_key.currentText() or "edge"
         self.curve.set_current_temp(dig(stats, "temps", key, "current"))
@@ -756,16 +760,16 @@ class ConfirmDialog(QDialog):
 
     def __init__(self, parent, seconds):
         super().__init__(parent)
-        self.setWindowTitle("Ayarları onayla")
+        self.setWindowTitle(tr("Ayarları onayla"))
         self.setModal(True)
         self.left = max(int(seconds), 1)
         lay = QVBoxLayout(self)
         self.label = QLabel()
         lay.addWidget(self.label)
         buttons = QDialogButtonBox()
-        keep_btn = buttons.addButton("Değişiklikleri koru", QDialogButtonBox.ButtonRole.AcceptRole)
+        keep_btn = buttons.addButton(tr("Değişiklikleri koru"), QDialogButtonBox.ButtonRole.AcceptRole)
         keep_btn.setDefault(True)  # Enter ile onaylanır
-        buttons.addButton("Geri al", QDialogButtonBox.ButtonRole.RejectRole)
+        buttons.addButton(tr("Geri al"), QDialogButtonBox.ButtonRole.RejectRole)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         lay.addWidget(buttons)
@@ -776,7 +780,7 @@ class ConfirmDialog(QDialog):
 
     def _refresh(self):
         self.label.setText(
-            f"Ayarlar uygulandı. {self.left} sn içinde onaylamazsan geri alınacak.")
+            tr("Ayarlar uygulandı. {0} sn içinde onaylamazsan geri alınacak.").format(self.left))
 
     def _tick(self):
         self.left -= 1
@@ -798,11 +802,11 @@ class TuningPage(QScrollArea):
         body = QWidget()
         outer = QVBoxLayout(body)
 
-        self.od_box = QGroupBox("Overclocking kapalı")
+        self.od_box = QGroupBox(tr("Overclocking kapalı"))
         od = QHBoxLayout(self.od_box)
-        od.addWidget(QLabel("Saat ve voltaj ayarları için sürücüde Overdrive açılmalı "
-                            "(yeniden başlatma gerekir)."), 1)
-        self.od_btn = QPushButton("Etkinleştir")
+        od.addWidget(QLabel(tr("Saat ve voltaj ayarları için sürücüde Overdrive açılmalı "
+                            "(yeniden başlatma gerekir).")), 1)
+        self.od_btn = QPushButton(tr("Etkinleştir"))
         self.od_btn.clicked.connect(on_overdrive)
         od.addWidget(self.od_btn)
         outer.addWidget(self.od_box)
@@ -812,7 +816,7 @@ class TuningPage(QScrollArea):
         outer.addWidget(self.perf)
         outer.addWidget(self.oc)
 
-        self.adv = QGroupBox("Gelişmiş: güç durumları ve profil modu")
+        self.adv = QGroupBox(tr("Gelişmiş: güç durumları ve profil modu"))
         self.adv.setCheckable(True)
         self.adv.setChecked(False)
         adv_lay = QVBoxLayout(self.adv)
@@ -824,8 +828,8 @@ class TuningPage(QScrollArea):
 
         buttons = QHBoxLayout()
         buttons.addStretch(1)
-        self.reload_btn = QPushButton("Geri yükle")
-        self.apply_btn = QPushButton("Uygula")
+        self.reload_btn = QPushButton(tr("Geri yükle"))
+        self.apply_btn = QPushButton(tr("Uygula"))
         self.reload_btn.clicked.connect(on_reload)
         self.apply_btn.clicked.connect(self._apply)
         buttons.addWidget(self.reload_btn)
@@ -852,7 +856,7 @@ class TuningPage(QScrollArea):
         try:
             changes = self.collect()
         except ValueError as exc:
-            QMessageBox.warning(self, "Geçersiz ayar", str(exc))
+            show_warning(self, tr("Geçersiz ayar"), str(exc))
             return
         self._on_apply(changes)
 
@@ -904,11 +908,11 @@ class MainWindow(QMainWindow):
         self.gpu_box.currentIndexChanged.connect(self._gpu_selected)
         top.addWidget(self.gpu_box, 1)
         top.addStretch(1)
-        self.profile_label = QLabel("Profil: " + DASH)
+        self.profile_label = QLabel(tr("Profil: ") + DASH)
         top.addWidget(self.profile_label)
         self.menu_btn = QToolButton()
         self.menu_btn.setText("☰")
-        self.menu_btn.setToolTip("Menü")
+        self.menu_btn.setToolTip(tr("Menü"))
         self.menu_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         top.addWidget(self.menu_btn)
         lay.addLayout(top)
@@ -926,9 +930,9 @@ class MainWindow(QMainWindow):
                                           self._profile_context)
         self.proc_page = ProcessesPage()
         self.tabs = QTabWidget()
-        for page, title in ((self.info_page, "Bilgi"), (self.monitor_page, "İzleme"),
-                            (self.tuning_page, "Güç"), (self.fan_page, "Fan"),
-                            (self.profiles_page, "Profiller"), (self.proc_page, "Süreçler")):
+        for page, title in ((self.info_page, tr("Bilgi")), (self.monitor_page, tr("İzleme")),
+                            (self.tuning_page, tr("Güç")), (self.fan_page, tr("Fan")),
+                            (self.profiles_page, tr("Profiller")), (self.proc_page, tr("Süreçler"))):
             self.tabs.addTab(page, title)
         self.tabs.currentChanged.connect(self._tab_changed)
         lay.addWidget(self.tabs, 1)
@@ -952,27 +956,36 @@ class MainWindow(QMainWindow):
             action.triggered.connect(lambda *_: slot())
             return action
 
-        self.act_remote = add("Uzak daemon'a bağlan…", self.connect_remote)
-        self.act_local = add("Yerel daemon'a dön", self.connect_local)
+        self.act_remote = add(tr("Uzak daemon'a bağlan…"), self.connect_remote)
+        self.act_local = add(tr("Yerel daemon'a dön"), self.connect_local)
         menu.addSeparator()
-        self.act_od = add("Overclocking'i etkinleştir", self.toggle_overdrive)
-        self.act_service = add("LACT servisini yönet…", self.manage_service)
+        self.act_od = add(tr("Overclocking'i etkinleştir"), self.toggle_overdrive)
+        self.act_service = add(tr("LACT servisini yönet…"), self.manage_service)
         menu.addSeparator()
-        self.act_snapshot = add("Hata ayıklama snapshot'ı oluştur", self.sysactions.snapshot)
-        self.act_vbios = add("VBIOS'u kaydet…", self.sysactions.vbios)
-        self.act_detach = add("GPU'yu ayır", lambda: self.sysactions.attach(False))
-        self.act_attach = add("GPU'yu yeniden bağla", lambda: self.sysactions.attach(True))
-        self.act_reset = add("Tüm ayarları sıfırla", self.sysactions.reset)
+        self.act_snapshot = add(tr("Hata ayıklama snapshot'ı oluştur"), self.sysactions.snapshot)
+        self.act_vbios = add(tr("VBIOS'u kaydet…"), self.sysactions.vbios)
+        self.act_detach = add(tr("GPU'yu ayır"), lambda: self.sysactions.attach(False))
+        self.act_attach = add(tr("GPU'yu yeniden bağla"), lambda: self.sysactions.attach(True))
+        self.act_reset = add(tr("Tüm ayarları sıfırla"), self.sysactions.reset)
         menu.addSeparator()
-        self.act_about = add("Hakkında", self.show_about)
-        self.act_quit = add("Çıkış", self.close)
+        lang_menu = menu.addMenu("Dil / Language")
+        self.lang_actions = {}
+        for code, name in LANGUAGES:
+            action = lang_menu.addAction(name)
+            action.setCheckable(True)
+            action.setChecked(code == language())
+            action.triggered.connect(lambda *_, c=code: self.change_language(c))
+            self.lang_actions[code] = action
+        menu.addSeparator()
+        self.act_about = add(tr("Hakkında"), self.show_about)
+        self.act_quit = add(tr("Çıkış"), self.close)
         self.act_quit.setShortcut(QKeySequence("Ctrl+Q"))
         self.addAction(self.act_quit)  # menü kapalıyken de çalışsın
 
     def _update_menu(self):
         flags = self.info.get("flags") or []
         od = self.system.get("amdgpu_overdrive_enabled")
-        self.act_od.setText("Overclocking'i devre dışı bırak" if od else "Overclocking'i etkinleştir")
+        self.act_od.setText(tr("Overclocking'i devre dışı bırak") if od else tr("Overclocking'i etkinleştir"))
         self.act_od.setEnabled(od is not None)
         self.act_vbios.setEnabled("DumpableVBios" in flags)
         self.act_local.setVisible(self.client.is_remote)
@@ -992,13 +1005,13 @@ class MainWindow(QMainWindow):
                 return
             if reason == "denied" and not self._denied_shown:
                 self._denied_shown = True
-                QMessageBox.warning(
-                    self, "Soket erişimi reddedildi",
-                    "lactd soketine erişim izni yok.\nKullanıcın lactd'nin yetkili grubunda "
+                show_warning(
+                    self, tr("Soket erişimi reddedildi"),
+                    tr("lactd soketine erişim izni yok.\nKullanıcın lactd'nin yetkili grubunda "
                     "(varsayılan: wheel) olmalı ya da /etc/lact/config.yaml içinde admin_user "
-                    "ayarlanmalı; ardından servisi yeniden başlat.")
+                    "ayarlanmalı; ardından servisi yeniden başlat."))
             self.statusBar().showMessage(
-                f"lactd'ye bağlanılamadı ({exc}). 3 sn sonra yeniden denenecek…")
+                tr("lactd'ye bağlanılamadı ({0}). 3 sn sonra yeniden denenecek…").format(exc))
             self.retry_timer.start(3000)
             return
         self.retry_timer.stop()
@@ -1016,7 +1029,7 @@ class MainWindow(QMainWindow):
             self.load_gpu(index)
         else:
             self.gid = None
-            self.statusBar().showMessage("lactd hiç GPU bulamadı.")
+            self.statusBar().showMessage(tr("lactd hiç GPU bulamadı."))
         self._update_menu()
         self.profiles_page.reload()
         if not self._tab_restored:
@@ -1061,13 +1074,13 @@ class MainWindow(QMainWindow):
             self.info = self.client.device_info(self.gid)
             self._fetch()
         except LactError as exc:
-            self.statusBar().showMessage(f"GPU verisi alınamadı: {exc}")
+            self.statusBar().showMessage(tr("GPU verisi alınamadı: {0}").format(exc))
             return
         self.displays = self._optional(self.client.displays_info)
         self.info_page.show_info(self.info, self.system, self.displays)
         self.stats_page.update_stats(self.stats)
         self._fill_pages()
-        self.statusBar().showMessage("Bağlandı.")
+        self.statusBar().showMessage(tr("Bağlandı."))
         self.poll.start(POLL_MS)
 
     def refresh_stats(self):
@@ -1076,7 +1089,7 @@ class MainWindow(QMainWindow):
         try:
             stats = self.client.device_stats(self.gid)
         except LactError as exc:
-            self.statusBar().showMessage(f"İzleme güncellenemedi: {exc}")
+            self.statusBar().showMessage(tr("İzleme güncellenemedi: {0}").format(exc))
             return
         self.stats_page.update_stats(stats)
         self.fan_page.update_live(stats)
@@ -1088,7 +1101,7 @@ class MainWindow(QMainWindow):
         try:
             self._fetch()
         except LactError as exc:
-            self.statusBar().showMessage(f"Yapılandırma okunamadı: {exc}")
+            self.statusBar().showMessage(tr("Yapılandırma okunamadı: {0}").format(exc))
             return
         self._fill_pages()
 
@@ -1102,18 +1115,18 @@ class MainWindow(QMainWindow):
             if ok:
                 wait_for_socket()
         if not ok:
-            QMessageBox.warning(self, "Servis başlatılamadı", message)
+            show_warning(self, tr("Servis başlatılamadı"), message)
             return False
-        self.statusBar().showMessage("LACT servisi başlatıldı.")
+        self.statusBar().showMessage(tr("LACT servisi başlatıldı."))
         return True
 
     def _offer_service(self):
         self._service_prompted = True
         state = self.service.state()
         if not state["installed"]:
-            QMessageBox.warning(self, "LACT servisi bulunamadı",
-                                "lactd.service sistemde kurulu değil.\n"
-                                "lact-qt paketini kurduğundan emin ol.")
+            show_warning(self, tr("LACT servisi bulunamadı"),
+                                tr("lactd.service sistemde kurulu değil.\n"
+                                "lact-qt paketini kurduğundan emin ol."))
             return False
         if state["active"]:
             return False  # çalışıyor; bağlantı yeniden denenecek
@@ -1121,17 +1134,17 @@ class MainWindow(QMainWindow):
 
     def manage_service(self):
         if self.client.is_remote:
-            QMessageBox.information(self, "LACT servisi",
-                                    "Uzak daemon'a bağlıyken yerel servis yönetilemez.")
+            show_info(self, tr("LACT servisi"),
+                                    tr("Uzak daemon'a bağlıyken yerel servis yönetilemez."))
             return
         state = self.service.state()
         if not state["installed"]:
-            QMessageBox.warning(self, "LACT servisi bulunamadı",
-                                "lactd.service sistemde kurulu değil.")
+            show_warning(self, tr("LACT servisi bulunamadı"),
+                                tr("lactd.service sistemde kurulu değil."))
             return
         if state["active"] and state["enabled"]:
-            QMessageBox.information(self, "LACT servisi",
-                                    "Servis çalışıyor ve bilgisayar açılınca otomatik başlıyor.")
+            show_info(self, tr("LACT servisi"),
+                                    tr("Servis çalışıyor ve bilgisayar açılınca otomatik başlıyor."))
             return
         if self._run_service_dialog(state):
             self.connect_daemon()
@@ -1139,12 +1152,12 @@ class MainWindow(QMainWindow):
     # -- uzak bağlantı --
     def connect_remote(self):
         text, accepted = QInputDialog.getText(
-            self, "Uzak daemon", "Adres (host:port):", text=str(self.prefs.get("remote", "")))
+            self, tr("Uzak daemon"), tr("Adres (host:port):"), text=str(self.prefs.get("remote", "")))
         address = (text or "").strip()
         if not accepted or not address:
             return
         if not is_tcp_address(address):
-            QMessageBox.warning(self, "Uzak daemon", "Adres 'host:port' biçiminde olmalı.")
+            show_warning(self, tr("Uzak daemon"), tr("Adres 'host:port' biçiminde olmalı."))
             return
         self.prefs.set("remote", address)
         self.client.path = address
@@ -1173,7 +1186,7 @@ class MainWindow(QMainWindow):
         try:
             self.proc_page.load(self.client.process_list(self.gid))
         except LactError as exc:
-            self.statusBar().showMessage(f"Süreç listesi alınamadı: {exc}")
+            self.statusBar().showMessage(tr("Süreç listesi alınamadı: {0}").format(exc))
 
     def show_vulkan(self):
         if not self.gid:
@@ -1181,21 +1194,20 @@ class MainWindow(QMainWindow):
         try:
             api = self.client.api_info(self.gid)
         except LactError as exc:
-            QMessageBox.warning(self, "Vulkan ayrıntıları", str(exc))
+            show_warning(self, tr("Vulkan ayrıntıları"), str(exc))
             return
         VulkanDialog(self, api).exec()
 
     def show_about(self):
-        QMessageBox.about(
-            self, "LACT QT hakkında",
-            f"LACT QT {VERSION}\nDaemon: LACT {self.system.get('version', DASH)}\n"
-            f"Bağlantı: {self.client.path}")
+        show_info(
+            self, tr("LACT QT hakkında"),
+            tr("LACT QT {0}\nDaemon: LACT {1}\nBağlantı: {2}").format(VERSION, self.system.get('version', DASH), self.client.path))
 
     def _profile_context(self):
         return self.gid, [d["id"] for d in self.devices], self.system.get("version")
 
     def on_profile_changed(self, current, config_changed):
-        self.profile_label.setText(f"Profil: {current or 'Varsayılan'}")
+        self.profile_label.setText(tr("Profil: {0}").format(current or tr('Varsayılan')))
         if config_changed:
             self.reload_config()
 
@@ -1208,15 +1220,15 @@ class MainWindow(QMainWindow):
 
     def reset_pmfw(self):
         if not self.gid or not confirm(
-                self, "Sürücü fan ayarları",
-                "Sürücünün fan ayarları (akustik limit, hedef sıcaklık, zero RPM…) "
-                "varsayılana döndürülsün mü?"):
+                self, tr("Sürücü fan ayarları"),
+                tr("Sürücünün fan ayarları (akustik limit, hedef sıcaklık, zero RPM…) "
+                "varsayılana döndürülsün mü?")):
             return
         try:
             with waiting():
                 self.client.reset_pmfw(self.gid)
         except LactError as exc:
-            QMessageBox.warning(self, "Sürücü fan ayarları", str(exc))
+            show_warning(self, tr("Sürücü fan ayarları"), str(exc))
             return
         self.reload_config()
 
@@ -1227,7 +1239,7 @@ class MainWindow(QMainWindow):
         try:
             seconds = self.client.set_config(self.gid, new_config)
         except LactError as exc:
-            QMessageBox.critical(self, "Ayar uygulanamadı", str(exc))
+            show_error(self, tr("Ayar uygulanamadı"), str(exc))
             return None
         keep = ConfirmDialog(self, seconds).exec() == QDialog.DialogCode.Accepted
         try:
@@ -1236,30 +1248,67 @@ class MainWindow(QMainWindow):
             pass  # süre dolduysa daemon ayarı zaten geri aldı
         self.reload_config()
         self.statusBar().showMessage(
-            "Ayarlar korundu ve kaydedildi." if keep else "Ayarlar geri alındı.")
+            tr("Ayarlar korundu ve kaydedildi.") if keep else tr("Ayarlar geri alındı."))
         return keep
 
-    def closeEvent(self, event):
+    def _remember(self):
         self.prefs.set("width", self.width())
         self.prefs.set("height", self.height())
         self.prefs.set("tab", self.tabs.currentIndex())
         self.prefs.save()
+
+    def change_language(self, code):
+        """Dili kaydeder ve uygulamayı yeniden başlatır (modül düzeyindeki metinler de güncellensin)."""
+        for key, action in self.lang_actions.items():
+            action.setChecked(key == language())  # yeniden başlayana kadar mevcut dil işaretli kalır
+        if code == language():
+            return
+        self.prefs.set("language", code)
+        self._remember()
+        try:
+            restart_application()
+        except OSError as exc:
+            show_warning(self, "Dil / Language",
+                         f"{exc}\n\nDil kaydedildi; uygulamayı elle yeniden başlat.\n"
+                         "Language saved; please restart the application manually.")
+            return
+        self.statusBar().showMessage(tr("Dil değişti; uygulamayı yeniden başlat."))
+
+    def closeEvent(self, event):
+        self._remember()
         super().closeEvent(event)
 
 
+def restart_application():
+    """Aynı komut satırıyla kendini yeniden başlatır."""
+    os.execv(sys.executable, [sys.executable, *sys.argv])
+
+
+def install_qt_translations(app):
+    """Qt'nin kendi metinleri (ör. Tamam/İptal) için, kuruluysa, qtbase çevirisini yükler."""
+    if language() == "en":
+        return None  # Qt'nin kaynak dili zaten İngilizce
+    translator = QTranslator(app)
+    path = QLibraryInfo.path(QLibraryInfo.LibraryPath.TranslationsPath)
+    if translator.load(QLocale(language()), "qtbase", "_", path):
+        app.installTranslator(translator)
+    return translator
+
+
 def main():
-    parser = argparse.ArgumentParser(description="LACT QT — LACT için Qt arayüzü")
-    parser.add_argument("--socket", default=DEFAULT_SOCKET, help="lactd unix soket yolu")
+    parser = argparse.ArgumentParser(description=tr("LACT QT — LACT için Qt arayüzü"))
+    parser.add_argument("--socket", default=DEFAULT_SOCKET, help=tr("lactd unix soket yolu"))
     parser.add_argument("--tcp-address", metavar="HOST:PORT",
-                        help="uzak lactd'ye TCP ile bağlan")
+                        help=tr("uzak lactd'ye TCP ile bağlan"))
     args, qt_args = parser.parse_known_args()
     address = args.tcp_address or args.socket
     if args.tcp_address and not is_tcp_address(args.tcp_address):
-        parser.error("--tcp-address 'host:port' biçiminde olmalı")
+        parser.error(tr("--tcp-address 'host:port' biçiminde olmalı"))
 
     app = QApplication([sys.argv[0], *qt_args])
     app.setApplicationName("lact-qt")
     app.setDesktopFileName("lact-qt")
+    install_qt_translations(app)
     window = MainWindow(LactClient(address))
     window.show()
     QTimer.singleShot(0, window.connect_daemon)

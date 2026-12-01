@@ -4,6 +4,8 @@ from contextlib import contextmanager
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QFormLayout, QGroupBox, QLabel, QMessageBox
 
+from i18n import tr
+
 DASH = "—"
 
 
@@ -47,6 +49,35 @@ def waiting():
         QApplication.restoreOverrideCursor()
 
 
+def _message(parent, icon, title, text):
+    # Standart düğme metinleri Qt'nin diline bağlı kalmasın diye düğmeyi kendimiz ekleriz.
+    box = QMessageBox(parent)
+    box.setIcon(icon)
+    box.setWindowTitle(title)
+    box.setText(text)
+    box.addButton(tr("Tamam"), QMessageBox.ButtonRole.AcceptRole)
+    box.exec()
+
+
+def show_warning(parent, title, text):
+    _message(parent, QMessageBox.Icon.Warning, title, text)
+
+
+def show_info(parent, title, text):
+    _message(parent, QMessageBox.Icon.Information, title, text)
+
+
+def show_error(parent, title, text):
+    _message(parent, QMessageBox.Icon.Critical, title, text)
+
+
 def confirm(parent, title, text):
-    answer = QMessageBox.question(parent, title, text)
-    return answer == QMessageBox.StandardButton.Yes
+    box = QMessageBox(parent)
+    box.setIcon(QMessageBox.Icon.Question)
+    box.setWindowTitle(title)
+    box.setText(text)
+    yes = box.addButton(tr("Evet"), QMessageBox.ButtonRole.YesRole)
+    no = box.addButton(tr("Hayır"), QMessageBox.ButtonRole.NoRole)
+    box.setDefaultButton(no)
+    box.exec()
+    return box.clickedButton() is yes

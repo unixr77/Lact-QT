@@ -4,6 +4,7 @@ Daemon'da içe/dışa aktarma komutu yoktur; dosya biçimi bu uygulamaya aittir:
     {"format": "lact-qt-profile", "version": 1, "name": ..., "rule": ..., "gpus": {<gpu id>: <ayar>}}
 """
 import json
+from i18n import tr
 
 FORMAT = "lact-qt-profile"
 VERSION = 1
@@ -11,7 +12,7 @@ VERSION = 1
 
 def build_export(name, rule, gpus, lact_version=None):
     return {"format": FORMAT, "version": VERSION, "lact_version": lact_version,
-            "name": name or "Varsayılan", "rule": rule or None, "gpus": gpus}
+            "name": name or tr("Varsayılan"), "rule": rule or None, "gpus": gpus}
 
 
 def dumps(export):
@@ -23,18 +24,18 @@ def parse_export(text):
     try:
         data = json.loads(text)
     except ValueError as exc:
-        raise ValueError(f"Dosya geçerli JSON değil: {exc}") from exc
+        raise ValueError(tr("Dosya geçerli JSON değil: {0}").format(exc)) from exc
     if not isinstance(data, dict) or data.get("format") != FORMAT:
-        raise ValueError("Bu dosya bir lact-qt profili değil")
+        raise ValueError(tr("Bu dosya bir lact-qt profili değil"))
     if data.get("version") != VERSION:
-        raise ValueError(f"Desteklenmeyen profil sürümü: {data.get('version')}")
+        raise ValueError(tr("Desteklenmeyen profil sürümü: {0}").format(data.get('version')))
     gpus = data.get("gpus")
     if not isinstance(gpus, dict) or not gpus or not all(isinstance(v, dict) for v in gpus.values()):
-        raise ValueError("Dosyada GPU ayarı yok")
+        raise ValueError(tr("Dosyada GPU ayarı yok"))
     rule = data.get("rule")
     if rule is not None and not isinstance(rule, dict):
-        raise ValueError("Profil kuralı geçersiz")
-    return {"name": str(data.get("name") or "İçe aktarılan profil"), "rule": rule or None,
+        raise ValueError(tr("Profil kuralı geçersiz"))
+    return {"name": str(data.get("name") or tr("İçe aktarılan profil")), "rule": rule or None,
             "gpus": gpus, "lact_version": data.get("lact_version")}
 
 
@@ -45,8 +46,7 @@ def pick_config(export, gid, device_ids):
         return gpus[gid], None
     if len(gpus) == 1 and len(device_ids) == 1:
         (other_id, config), = gpus.items()
-        return config, (f"Dosyadaki ayarlar farklı bir karta ({other_id}) ait.\n"
-                        "Saat, voltaj ve fan değerleri bu kart için uygun olmayabilir.")
+        return config, (tr("Dosyadaki ayarlar farklı bir karta ({0}) ait.\nSaat, voltaj ve fan değerleri bu kart için uygun olmayabilir.").format(other_id))
     return None, None
 
 

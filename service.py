@@ -2,6 +2,7 @@
 import os
 import subprocess
 import time
+from i18n import tr
 
 UNIT = "lactd.service"
 SOCKET_PATH = "/run/lactd.sock"
@@ -17,9 +18,9 @@ class ServiceController:
         try:
             return subprocess.run(args, capture_output=True, text=True, timeout=timeout)
         except FileNotFoundError:
-            return subprocess.CompletedProcess(args, 127, "", f"{args[0]}: komut bulunamadı")
+            return subprocess.CompletedProcess(args, 127, "", tr("{0}: komut bulunamadı").format(args[0]))
         except subprocess.TimeoutExpired:
-            return subprocess.CompletedProcess(args, 124, "", "zaman aşımı")
+            return subprocess.CompletedProcess(args, 124, "", tr("zaman aşımı"))
 
     def state(self):
         """{'installed': bool, 'active': bool, 'enabled': bool}"""
@@ -39,9 +40,9 @@ class ServiceController:
         if result.returncode == 0:
             return True, ""
         if result.returncode in (126, 127) and not (result.stderr or "").strip():
-            return False, "Yetkilendirme reddedildi ya da iptal edildi."
+            return False, tr("Yetkilendirme reddedildi ya da iptal edildi.")
         return False, ((result.stderr or result.stdout or "").strip()
-                       or f"systemctl {result.returncode} koduyla çıktı")
+                       or tr("systemctl {0} koduyla çıktı").format(result.returncode))
 
 
 def wait_for_socket(path=SOCKET_PATH, seconds=10.0, step=0.25):

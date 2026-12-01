@@ -2,6 +2,7 @@
 import copy
 import json
 import socket
+from i18n import tr
 
 DEFAULT_SOCKET = "/run/lactd.sock"
 
@@ -101,7 +102,7 @@ class LactClient:
         try:
             response = json.loads(buf)
         except ValueError as exc:
-            raise LactError("Daemon'dan geçersiz yanıt geldi") from exc
+            raise LactError(tr("Daemon'dan geçersiz yanıt geldi")) from exc
         if response.get("status") != "ok":
             raise LactError(_error_text(response.get("data")))
         return response.get("data")
@@ -154,9 +155,9 @@ class LactClient:
 
     # --- profiller ---
     # list_profiles, set_profile, create_profile ve delete_profile argümanları LACT 0.10.1
-    # kaynağına göre doğrulanmıştır. move_profile, hold_profile, release_profile,
-    # set_profile_rule ve evaluate_profile_rule argümanları DOĞRULANMADI; yanlışsa
-    # daemon'un hata mesajı arayüzde gösterilir.
+    # kaynağına göre doğrulanmıştır. move_profile, set_profile_rule ve evaluate_profile_rule
+    # argümanları DOĞRULANMADI; yanlışsa daemon'un hata mesajı arayüzde gösterilir.
+    # hold_profile/release_profile bilerek eklenmedi: LACT 0.9.1'den beri "cookie" mekanizması kullanıyor.
     def list_profiles(self):
         return self.call("list_profiles", {"include_state": False}) or {}
 
@@ -178,12 +179,6 @@ class LactClient:
 
     def move_profile(self, name, position):
         self.call("move_profile", {"name": name, "new_position": int(position)})
-
-    def hold_profile(self, name):
-        self.call("hold_profile", {"name": name})
-
-    def release_profile(self):
-        self.call("release_profile")
 
     def set_profile_rule(self, name, rule):
         self.call("set_profile_rule", {"name": name, "rule": rule})

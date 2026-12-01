@@ -2,13 +2,13 @@
 import copy
 import time
 
-from PySide6.QtCore import QPointF, QRectF
-from PySide6.QtGui import QColor, QPainter, QPalette, QPen
+from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtGui import QColor, QIcon, QPainter, QPalette, QPen
 from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QComboBox, QDialog, QFileDialog, QFormLayout,
     QGridLayout, QGroupBox, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
-    QListWidget, QMessageBox, QPushButton,
-    QSizePolicy, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
+    QListWidget, QMessageBox, QPlainTextEdit, QPushButton,
+    QSizePolicy, QTableWidget, QTableWidgetItem, QTabWidget, QToolButton, QVBoxLayout, QWidget,
 )
 
 from lact_client import LactError
@@ -17,11 +17,13 @@ from profile_io import (
 )
 from logic import (
     POWER_KINDS, RULE_KINDS, HistoryStore, fmt_age, fmt_mem, form_to_rule,
+    format_process_entries, is_generic_process, parse_process_entries, process_label,
     heuristics_from_cells, history_to_csv, nice_range, parse_modes, parse_profiles,
     parse_states, process_rows, rule_summary, rule_to_form,
     sample_from_stats, states_to_config, temp_label, vbios_to_bytes,
 )
-from ui_common import DASH, confirm, waiting
+from i18n import tr
+from ui_common import DASH, confirm, show_info, show_warning, waiting
 
 PALETTE = ["#3daee9", "#f67400", "#27ae60", "#da4453", "#9b59b6", "#f1c40f"]
 
@@ -85,14 +87,14 @@ class LinePlot(QWidget):
         p.setPen(QPen(text, 1))
         p.drawText(QPointF(r.left(), r.bottom() + 16), f"-{fmt_age(self.span)}")
         p.drawText(QPointF(r.center().x() - 14, r.bottom() + 16), f"-{fmt_age(self.span / 2)}")
-        p.drawText(QPointF(r.right() - 34, r.bottom() + 16), "şimdi")
+        p.drawText(QPointF(r.right() - 34, r.bottom() + 16), tr("şimdi"))
 
         title = f"{self.title} ({self.unit})" if self.unit else self.title
         # Başlık ve gösterge, grafiğin sol kenarıyla hizalı başlar (y ekseni etiketleri solda kalır)
         p.drawText(QPointF(r.left(), 14), title)
         x_legend = r.left() + p.fontMetrics().horizontalAdvance(title) + 24
         if not any(pts for _n, pts in self.series):
-            p.drawText(QPointF(r.center().x() - 40, r.center().y()), "veri bekleniyor")
+            p.drawText(QPointF(r.center().x() - 40, r.center().y()), tr("veri bekleniyor"))
             return
         for i, (name, pts) in enumerate(self.series):
             color = QColor(PALETTE[i % len(PALETTE)])
@@ -112,12 +114,12 @@ class LinePlot(QWidget):
 
 
 class HistoryPage(QWidget):
-    WINDOWS = [("1 dakika", 60), ("5 dakika", 300), ("15 dakika", 900),
-               ("30 dakika", 1800), ("60 dakika", 3600)]
+    WINDOWS = [(tr("1 dakika"), 60), (tr("5 dakika"), 300), (tr("15 dakika"), 900),
+               (tr("30 dakika"), 1800), (tr("60 dakika"), 3600)]
     # (anahtar, başlık, birim, y_min, y_max)
-    PLOTS = [("temp", "Sıcaklık", "°C", None, None), ("clock", "Saat", "MHz", 0, None),
-             ("power", "Güç", "W", 0, None), ("usage", "Kullanım", "%", 0, 100),
-             ("fan", "Fan", "RPM", 0, None)]
+    PLOTS = [("temp", tr("Sıcaklık"), "°C", None, None), ("clock", tr("Saat"), "MHz", 0, None),
+             ("power", tr("Güç"), "W", 0, None), ("usage", tr("Kullanım"), "%", 0, 100),
+             ("fan", tr("Fan"), "RPM", 0, None)]
     DEFAULT_VISIBLE = ["temp", "clock", "power", "usage"]
 
     def __init__(self, prefs=None):
@@ -185,22 +187,22 @@ class HistoryPage(QWidget):
                  for k in self.store.keys() if k.startswith("temp:")]
         self.plots["temp"].set_data(temps, window)
         self.plots["clock"].set_data([("GPU", get("clock:gpu")), ("VRAM", get("clock:vram"))], window)
-        self.plots["power"].set_data([("Güç", get("power"))], window)
+        self.plots["power"].set_data([(tr("Güç"), get("power"))], window)
         self.plots["usage"].set_data([("GPU", get("busy")), ("VRAM", get("vram_pct"))], window)
-        self.plots["fan"].set_data([("Fan", get("fan_rpm"))], window)
+        self.plots["fan"].set_data([(tr("Fan"), get("fan_rpm"))], window)
 
     def export_csv(self):
         if not self.store.samples:
-            QMessageBox.information(self, "CSV", "Henüz kaydedilmiş veri yok.")
+            show_info(self, "CSV", tr("Henüz kaydedilmiş veri yok."))
             return
         path, _filter = QFileDialog.getSaveFileName(
-            self, "Geçmişi CSV olarak kaydet", "lact-gecmis.csv", "CSV (*.csv)")
+            self, tr("Geçmişi CSV olarak kaydet"), "lact-gecmis.csv", "CSV (*.csv)")
         if not path:
             return
         text = history_to_csv(self.store)  # tüm geçmiş, yalnızca görünen pencere değil
         with open(path, "w", encoding="utf-8", newline="") as handle:
             handle.write(text)
-        QMessageBox.information(self, "CSV", f"{len(self.store.samples)} satır kaydedildi:\n{path}")
+        show_info(self, "CSV", tr("{0} satır kaydedildi:\n{1}").format(len(self.store.samples), path))
 
 
 # --------------------------------------------------------------------------- #
@@ -227,15 +229,15 @@ class StatesPage(QWidget):
             self.boxes[key] = box
             outer.addWidget(box)
 
-        mode_box = QGroupBox("Güç profili modu")
+        mode_box = QGroupBox(tr("Güç profili modu"))
         mode_lay = QVBoxLayout(mode_box)
-        self.mode_check = QCheckBox("Güç profili modunu elle seç")
+        self.mode_check = QCheckBox(tr("Güç profili modunu elle seç"))
         self.mode_combo = QComboBox()
         self.mode_info = QLabel(DASH)
         mode_lay.addWidget(self.mode_check)
         mode_lay.addWidget(self.mode_combo)
         mode_lay.addWidget(self.mode_info)
-        self.custom_box = QGroupBox("Özel mod değerleri")
+        self.custom_box = QGroupBox(tr("Özel mod değerleri"))
         self.custom_grid = QGridLayout(self.custom_box)
         mode_lay.addWidget(self.custom_box)
         outer.addWidget(mode_box)
@@ -272,19 +274,19 @@ class StatesPage(QWidget):
         self._mode_names = [n for _i, n, _c in modes]
         self.mode_combo.clear()
         for idx, name, _comps in modes:
-            self.mode_combo.addItem(f"{idx} — {name}" + ("  (etkin)" if idx == active else ""))
+            self.mode_combo.addItem(f"{idx} — {name}" + (tr("  (etkin)") if idx == active else ""))
         cfg_idx = config.get("power_profile_mode_index")
         target = cfg_idx if cfg_idx is not None else active
         if target in self._mode_ids:
             self.mode_combo.setCurrentIndex(self._mode_ids.index(target))
         self.mode_check.setChecked(cfg_idx is not None)
         self.mode_info.setText(
-            f"Sürücüdeki etkin mod: {DASH if active is None else active}" if modes
-            else "Bu kartta güç profili modları yok")
+            tr("Sürücüdeki etkin mod: {0}").format(DASH if active is None else active) if modes
+            else tr("Bu kartta güç profili modları yok"))
         self._build_custom(modes, value_names, config)
         level = config.get("performance_level") or "auto"
         self.note.setText(
-            f"Güç profili modu 'manual' performans seviyesi gerektirir (şu an: {level}).")
+            tr("Güç profili modu 'manual' performans seviyesi gerektirir (şu an: {0}).").format(level))
         self._sync_mode()
 
     def _build_custom(self, modes, value_names, config):
@@ -339,7 +341,7 @@ class StatesPage(QWidget):
 class ProfilesPage(QWidget):
     """Ayar profilleri: oluştur, sil, sırala, etkinleştir ve kurallarla otomatik geçiş."""
 
-    DEFAULT_LABEL = "Varsayılan (profil yok)"
+    DEFAULT_LABEL = tr("Varsayılan (profil yok)")
 
     def __init__(self, client, on_changed, apply_config=None, get_context=None):
         super().__init__()
@@ -358,19 +360,16 @@ class ProfilesPage(QWidget):
         self.list.currentRowChanged.connect(self._row_changed)
         mid.addWidget(self.list, 1)
         side = QVBoxLayout()
-        self.activate_btn = QPushButton("Etkinleştir")
-        self.new_btn = QPushButton("Yeni profil…")
-        self.delete_btn = QPushButton("Sil")
-        self.up_btn = QPushButton("Yukarı")
-        self.down_btn = QPushButton("Aşağı")
-        self.hold_btn = QPushButton("Sabitle")
-        self.release_btn = QPushButton("Sabitlemeyi kaldır")
-        self.export_btn = QPushButton("Dışa aktar…")
-        self.import_btn = QPushButton("İçe aktar…")
+        self.activate_btn = QPushButton(tr("Etkinleştir"))
+        self.new_btn = QPushButton(tr("Yeni profil…"))
+        self.delete_btn = QPushButton(tr("Sil"))
+        self.up_btn = QPushButton(tr("Yukarı"))
+        self.down_btn = QPushButton(tr("Aşağı"))
+        self.export_btn = QPushButton(tr("Dışa aktar…"))
+        self.import_btn = QPushButton(tr("İçe aktar…"))
         for btn, slot in ((self.activate_btn, self.activate), (self.new_btn, self.new_profile),
                           (self.delete_btn, self.delete), (self.up_btn, lambda: self.move(-1)),
-                          (self.down_btn, lambda: self.move(1)), (self.hold_btn, self.hold),
-                          (self.release_btn, self.release), (self.export_btn, self.export_profile),
+                          (self.down_btn, lambda: self.move(1)), (self.export_btn, self.export_profile),
                           (self.import_btn, self.import_profile)):
             btn.clicked.connect(slot)
             side.addWidget(btn)
@@ -378,31 +377,43 @@ class ProfilesPage(QWidget):
         mid.addLayout(side)
         outer.addLayout(mid, 1)
 
-        self.auto_check = QCheckBox("Kurallara göre otomatik profil değiştir")
+        self.auto_check = QCheckBox(tr("Kurallara göre otomatik profil değiştir"))
         self.auto_check.toggled.connect(self.toggle_auto)
         outer.addWidget(self.auto_check)
 
         self._rule_editable = False  # form düzenlenebilir mi (yalnızca basit kurallar)
         self._rule_testable = False
         self._rule_stored = None
-        rule_box = QGroupBox("Otomatik etkinleştirme kuralı")
+        self._rule_help = ""
+        rule_box = QGroupBox(tr("Otomatik etkinleştirme kuralı"))
         rule_lay = QVBoxLayout(rule_box)
-        self.rule_hint = QLabel("")
-        rule_lay.addWidget(self.rule_hint)
         rule_form = QFormLayout()
         self.rule_kind = QComboBox()
         self.rule_kind.addItems(RULE_KINDS)
         self.rule_kind.currentIndexChanged.connect(self._sync_rule_form)
-        self.rule_name = QLineEdit()
-        self.rule_name.setPlaceholderText("ör. cs2 (çalışan sürecin adı)")
-        self.rule_args = QLineEdit()
-        self.rule_args.setPlaceholderText("isteğe bağlı: komut satırı argümanları")
-        rule_form.addRow("Ne zaman:", self.rule_kind)
-        rule_form.addRow("Süreç adı:", self.rule_name)
-        rule_form.addRow("Argümanlar:", self.rule_args)
+        self.rule_text = QPlainTextEdit()
+        self.rule_text.setMaximumHeight(88)
+        self.rule_text.setPlaceholderText("cs2\nwine64-preloader | Cyberpunk2077.exe")
+        self.pick_btn = QPushButton(tr("Çalışan süreçten ekle…"))
+        self.pick_btn.clicked.connect(self.pick_process)
+        # Açıklamalar yer kaplamasın diye bilgi düğmesinin üzerine gelince açılan ipucunda gösterilir
+        self.info_btn = QToolButton()
+        self.info_btn.setAutoRaise(True)
+        self.info_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        icon = QIcon.fromTheme("help-about")
+        if icon.isNull():
+            self.info_btn.setText("ⓘ")
+        else:
+            self.info_btn.setIcon(icon)
+        kind_row = QHBoxLayout()
+        kind_row.addWidget(self.rule_kind, 1)
+        kind_row.addWidget(self.info_btn)
+        rule_form.addRow(tr("Ne zaman:"), kind_row)
+        rule_form.addRow(tr("Süreçler:"), self.rule_text)
+        rule_form.addRow("", self.pick_btn)
         rule_lay.addLayout(rule_form)
-        self.test_btn = QPushButton("Kuralı dene")
-        self.save_btn = QPushButton("Kuralı kaydet")
+        self.test_btn = QPushButton(tr("Kuralı dene"))
+        self.save_btn = QPushButton(tr("Kuralı kaydet"))
         self.test_btn.clicked.connect(self.test_rule)
         self.save_btn.clicked.connect(self.save_rule)
         rule_lay.addLayout(button_row(self.test_btn, self.save_btn))
@@ -420,14 +431,14 @@ class ProfilesPage(QWidget):
             with waiting():
                 return True, fn(*args)
         except LactError as exc:
-            QMessageBox.warning(self, "Profil işlemi başarısız", str(exc))
+            show_warning(self, tr("Profil işlemi başarısız"), str(exc))
             return False, None
 
     def reload(self, select=None):
         try:
             data = self.client.list_profiles()
         except LactError as exc:
-            self.status.setText(f"Profiller okunamadı: {exc}")
+            self.status.setText(tr("Profiller okunamadı: {0}").format(exc))
             return
         self.profiles, self.current, self.auto = parse_profiles(data)
         rules = dict(self.profiles)
@@ -443,8 +454,8 @@ class ProfilesPage(QWidget):
         self.auto_check.blockSignals(False)
         want = select if select is not None else self.current
         self.list.setCurrentRow(self._names.index(want) if want in self._names else 0)
-        self.status.setText("Etkin profil: {}{}".format(
-            self.current or "Varsayılan", "  (otomatik geçiş açık)" if self.auto else ""))
+        self.status.setText(tr("Etkin profil: {}{}").format(
+            self.current or tr("Varsayılan"), tr("  (otomatik geçiş açık)") if self.auto else ""))
         self._on_changed(self.current, False)
 
     def _after(self, select=None):
@@ -453,37 +464,53 @@ class ProfilesPage(QWidget):
 
     def _row_changed(self, row):
         name = self._names[row] if 0 <= row < len(self._names) else None
-        for widget in (self.delete_btn, self.up_btn, self.down_btn, self.hold_btn):
+        for widget in (self.delete_btn, self.up_btn, self.down_btn):
             widget.setEnabled(name is not None)
         rule = dict(self.profiles).get(name) if name is not None else None
-        kind, pname, pargs, simple = rule_to_form(rule)
+        kind, text, simple = rule_to_form(rule)
         self._rule_stored = rule
         self._rule_editable = name is not None and simple
         self._rule_testable = name is not None
         self.rule_kind.setCurrentIndex(kind)
-        self.rule_name.setText(pname)
-        self.rule_args.setText(pargs)
+        self.rule_text.setPlainText(text)
         if name is None:
-            hint = ("Varsayılan profilin kuralı olmaz: hiçbir kural eşleşmediğinde bu profil kullanılır.\n"
-                    "Kural eklemek için 'Yeni profil…' ile bir profil oluşturup seç.")
+            hint = (tr("Varsayılan profilin kuralı olmaz: hiçbir kural eşleşmediğinde\n"
+                    "bu profil kullanılır. Kural eklemek için 'Yeni profil…' ile\n"
+                    "bir profil oluşturup seç."))
         elif not simple:
-            hint = (f"Bu profilin kuralı karmaşık ({rule_summary(rule)}); form yalnızca basit kuralları "
-                    "düzenler.\nKural olduğu gibi korunur; 'Kuralı dene' ile sınayabilirsin.")
+            hint = (tr("Bu profilin kuralı karmaşık ({0}); form yalnızca\nbasit kuralları düzenler. Kural olduğu gibi korunur;\n'Kuralı dene' ile sınayabilirsin.").format(rule_summary(rule)))
         else:
-            hint = ("'Kurallara göre otomatik profil değiştir' açıkken, kural eşleşince bu profil "
-                    "kendiliğinden etkinleşir.")
-        self.rule_hint.setText(hint)
+            hint = (tr("'Kurallara göre otomatik profil değiştir' açıkken, kural eşleşince\n"
+                    "bu profil kendiliğinden etkinleşir."))
+        self._rule_help = hint
         self._sync_rule_form()
         self.rule_result.setText("")
 
+    KIND_HINTS = {
+        1: (tr("Her satıra bir süreç yaz (argüman yoksa virgülle de ayırabilirsin).\n"
+            "Argüman da gerekiyorsa: süreç | argümanlar. Ad tam eşleşir, joker yok.\n"
+            "Proton/Wine oyunlarında ad hep 'wine64-preloader' olur;\n"
+            "oyunu ayırt etmek için argümanı (oyunun .exe yolu) kullan.")),
+        2: (tr("Feral GameMode oyunu bildirince etkinleşir.\n"
+            "Steam başlatma seçeneği: gamemoderun %command%")),
+        3: (tr("Steam başlatma seçeneği: game-performance %command%\n"
+            "Betik 'systemd-inhibit' sürecine dönüşür ve sabit bir metin taşır;\n"
+            "kural bu metne bakar. Çalışması LACT'ın argümanları içerik olarak\n"
+            "eşleştirmesine bağlı (belgelenmemiş): oyunu açıp 'Kuralı dene' ile\n"
+            "doğrula. GAME_PERFORMANCE_SCREENSAVER_ON=1 ise eşleşmez.")),
+    }
+
     def _sync_rule_form(self, *_args):
         editable = self._rule_editable
-        process = self.rule_kind.currentIndex() == 1
+        kind = self.rule_kind.currentIndex()
+        listing = editable and kind == 1
         self.rule_kind.setEnabled(editable)
-        self.rule_name.setEnabled(editable and process)
-        self.rule_args.setEnabled(editable and process)
+        self.rule_text.setEnabled(listing)
+        self.pick_btn.setEnabled(listing)
         self.save_btn.setEnabled(editable)
         self.test_btn.setEnabled(self._rule_testable)
+        kind_text = self.KIND_HINTS.get(kind, "") if editable else ""
+        self.info_btn.setToolTip(self._rule_help + ("\n\n" + kind_text if kind_text else ""))
 
     # -- eylemler --
     def activate(self):
@@ -500,7 +527,7 @@ class ProfilesPage(QWidget):
             self._after()
 
     def new_profile(self):
-        name, accepted = QInputDialog.getText(self, "Yeni profil", "Profil adı:")
+        name, accepted = QInputDialog.getText(self, tr("Yeni profil"), tr("Profil adı:"))
         name = (name or "").strip()
         if not accepted or not name:
             return
@@ -515,7 +542,7 @@ class ProfilesPage(QWidget):
         if row is None or self._names[row] is None:
             return
         name = self._names[row]
-        if not confirm(self, "Profili sil", f"'{name}' profili silinsin mi?"):
+        if not confirm(self, tr("Profili sil"), tr("'{0}' profili silinsin mi?").format(name)):
             return
         ok, _ = self._run(self.client.delete_profile, name)
         if ok:
@@ -531,16 +558,6 @@ class ProfilesPage(QWidget):
         ok, _ = self._run(self.client.move_profile, self._names[row], new_pos)
         if ok:
             self.reload(select=self._names[row])
-
-    def hold(self):
-        row = self.selected()
-        if row is not None and self._names[row] is not None:
-            self._run(self.client.hold_profile, self._names[row])
-            self.reload()
-
-    def release(self):
-        self._run(self.client.release_profile)
-        self.reload()
 
     # -- dışa / içe aktarma --
     def export_profile(self):
@@ -561,51 +578,51 @@ class ProfilesPage(QWidget):
                 rule = rule2 or rule
         except LactError as exc:
             if name == self.current:
-                QMessageBox.warning(self, "Dışa aktar", str(exc))
+                show_warning(self, tr("Dışa aktar"), str(exc))
                 return
             gpus = {}
         if not gpus:
-            QMessageBox.warning(
-                self, "Dışa aktar",
-                "Bu profilin içeriği daemon'dan okunamadı.\nProfili önce etkinleştirip tekrar dene.")
+            show_warning(
+                self, tr("Dışa aktar"),
+                tr("Bu profilin içeriği daemon'dan okunamadı.\nProfili önce etkinleştirip tekrar dene."))
             return
         default_name = f"{name or 'varsayilan'}.json"
         path, _filter = QFileDialog.getSaveFileName(
-            self, "Profili dışa aktar", default_name, "LACT profili (*.json)")
+            self, tr("Profili dışa aktar"), default_name, "LACT profili (*.json)")
         if not path:
             return
         with open(path, "w", encoding="utf-8") as handle:
             handle.write(dumps(build_export(name, rule, gpus, version)))
-        QMessageBox.information(self, "Dışa aktar", f"Profil kaydedildi:\n{path}")
+        show_info(self, tr("Dışa aktar"), tr("Profil kaydedildi:\n{0}").format(path))
 
     def import_profile(self):
         if self._context is None or self._apply_config is None:
             return
         path, _filter = QFileDialog.getOpenFileName(
-            self, "Profili içe aktar", "", "LACT profili (*.json)")
+            self, tr("Profili içe aktar"), "", "LACT profili (*.json)")
         if not path:
             return
         try:
             with open(path, encoding="utf-8") as handle:
                 export = parse_export(handle.read())
         except (OSError, ValueError) as exc:
-            QMessageBox.warning(self, "İçe aktar", str(exc))
+            show_warning(self, tr("İçe aktar"), str(exc))
             return
         gid, device_ids, _version = self._context()
         config, note = pick_config(export, gid, device_ids)
         if config is None:
-            QMessageBox.warning(self, "İçe aktar", "Dosyada seçili ekran kartı için ayar yok.")
+            show_warning(self, tr("İçe aktar"), tr("Dosyada seçili ekran kartı için ayar yok."))
             return
-        if note and not confirm(self, "Farklı ekran kartı", note + "\n\nYine de devam edilsin mi?"):
+        if note and not confirm(self, tr("Farklı ekran kartı"), note + tr("\n\nYine de devam edilsin mi?")):
             return
         existing = [n for n, _r in self.profiles]
         name, accepted = QInputDialog.getText(
-            self, "Profili içe aktar", "Profil adı:", text=unique_name(export["name"], existing))
+            self, tr("Profili içe aktar"), tr("Profil adı:"), text=unique_name(export["name"], existing))
         name = (name or "").strip()
         if not accepted or not name:
             return
         if name in existing:
-            QMessageBox.warning(self, "İçe aktar", f"'{name}' adında bir profil zaten var.")
+            show_warning(self, tr("İçe aktar"), tr("'{0}' adında bir profil zaten var.").format(name))
             return
         # Daemon'da profil içeriğini doğrudan yazan komut yok: profili oluşturup etkinleştirir,
         # ayarı olağan onay penceresiyle uygular, kuralı kaydeder ve istenirse önceki profile döneriz.
@@ -620,16 +637,15 @@ class ProfilesPage(QWidget):
         self._after(select=name)  # ana pencere yeni profilin yapılandırmasını okur
         kept = self._apply_config(config_to_changes(self._current_config(), config))
         if kept is not True:
-            QMessageBox.information(self, "İçe aktar",
-                                    f"'{name}' profili oluşturuldu ama ayarlar uygulanmadı.")
+            show_info(self, tr("İçe aktar"),
+                                    tr("'{0}' profili oluşturuldu ama ayarlar uygulanmadı.").format(name))
             return
         if export["rule"]:
             self._run(self.client.set_profile_rule, name, export["rule"])
         self.reload(select=name)
         if previous != name and confirm(
-                self, "İçe aktar",
-                f"'{name}' profili içe aktarıldı ve etkinleştirildi.\n"
-                f"Önceki profile ('{previous or 'Varsayılan'}') dönülsün mü?"):
+                self, tr("İçe aktar"),
+                tr("'{0}' profili içe aktarıldı ve etkinleştirildi.\nÖnceki profile ('{1}') dönülsün mü?").format(name, previous or tr('Varsayılan'))):
             ok, _ = self._run(self.client.set_profile, previous, previous_auto)
             if ok:
                 self._after()
@@ -646,11 +662,51 @@ class ProfilesPage(QWidget):
         if not self._rule_editable:
             return True, self._rule_stored
         try:
-            return True, form_to_rule(self.rule_kind.currentIndex(),
-                                      self.rule_name.text(), self.rule_args.text())
+            return True, form_to_rule(self.rule_kind.currentIndex(), self.rule_text.toPlainText())
         except ValueError as exc:
-            QMessageBox.warning(self, "Geçersiz kural", str(exc))
+            show_warning(self, tr("Geçersiz kural"), str(exc))
             return False, None
+
+    def pick_process(self):
+        """Çalışan (GPU kullanan) bir süreci kurala ekler; ad ve argümanlar daemon'un gördüğü gibidir."""
+        if not self._rule_editable or self._context is None:
+            return
+        gid = self._context()[0]
+        try:
+            with waiting():
+                rows = [r for r in process_rows(self.client.process_list(gid)) if r["name"] != "?"]
+        except LactError as exc:
+            show_warning(self, tr("Süreç listesi"), str(exc))
+            return
+        if not rows:
+            show_info(self, tr("Süreç listesi"),
+                                    tr("GPU kullanan süreç bulunamadı.\nOyunu açıp tekrar dene."))
+            return
+        labels = [process_label(r) for r in rows]
+        chosen, accepted = QInputDialog.getItem(
+            self, tr("Çalışan süreçten ekle"), tr("GPU kullanan süreçler (oyun açıkken seç):"),
+            labels, 0, False)
+        if not accepted or chosen not in labels:
+            return
+        row = rows[labels.index(chosen)]
+        args = row["args"] or None
+        if args:
+            note = (tr("Bu süreç için argümanlar da kurala eklensin mi?\n\n"
+                    "Evet: yalnızca bu komut satırıyla başlatılan süreç eşleşir.\n"
+                    "Hayır: aynı adlı her süreç eşleşir."))
+            if is_generic_process(row["name"]):
+                note += (tr("\n\nDikkat: '{0}' birçok programla ortak bir ad; 'Hayır' dersen ilgisiz süreçler de eşleşir.").format(row['name']))
+            if not confirm(self, tr("Argümanlar"), note):
+                args = None
+        try:
+            entries = parse_process_entries(self.rule_text.toPlainText())
+        except ValueError as exc:
+            show_warning(self, tr("Geçersiz kural"), str(exc))
+            return
+        entry = (row["name"], args)
+        if entry not in entries:
+            entries.append(entry)
+        self.rule_text.setPlainText(format_process_entries(entries))
 
     def save_rule(self):
         row = self.selected()
@@ -668,16 +724,17 @@ class ProfilesPage(QWidget):
         if not valid:
             return
         if rule is None:
-            self.rule_result.setText("Kural yok: bu profil yalnızca elle seçilir.")
+            self.rule_result.setText(tr("Kural yok: bu profil yalnızca elle seçilir."))
             return
         ok, result = self._run(self.client.evaluate_profile_rule, rule)
         if ok:
-            self.rule_result.setText(f"Kural şu an {'eşleşiyor' if result else 'eşleşmiyor'}")
+            self.rule_result.setText(
+                tr("Kural şu an eşleşiyor") if result else tr("Kural şu an eşleşmiyor"))
 
 
 # --------------------------------------------------------------------------- #
 class ProcessesPage(QWidget):
-    HEADERS = ["PID", "Süreç", "VRAM", "Tür", "Kullanım", "Argümanlar"]
+    HEADERS = ["PID", tr("Süreç"), "VRAM", tr("Tür"), tr("Kullanım"), tr("Argümanlar")]
 
     def __init__(self):
         super().__init__()
@@ -702,7 +759,7 @@ class ProcessesPage(QWidget):
             for c, text in enumerate(cells):
                 self.table.setItem(r, c, QTableWidgetItem(str(text)))
         self.table.resizeColumnsToContents()
-        self.status.setText(f"GPU kullanan süreç sayısı: {len(rows)}")
+        self.status.setText(tr("GPU kullanan süreç sayısı: {0}").format(len(rows)))
 
 
 # --------------------------------------------------------------------------- #
@@ -717,27 +774,27 @@ class SystemActions:
             with waiting():
                 return True, fn(*args)
         except LactError as exc:
-            QMessageBox.warning(self.parent, title, str(exc))
+            show_warning(self.parent, title, str(exc))
             return False, None
 
     def overdrive(self, enable):
-        text = ("Overclocking açılırken LACT çekirdek parametresini yazar ve initramfs'i yeniler "
-                "(birkaç dakika sürebilir).\nEtkisi için yeniden başlatma gerekir. Devam edilsin mi?"
+        text = (tr("Overclocking açılırken LACT çekirdek parametresini yazar ve initramfs'i yeniler "
+                "(birkaç dakika sürebilir).\nEtkisi için yeniden başlatma gerekir. Devam edilsin mi?")
                 if enable else
-                "Overclocking devre dışı bırakılacak. Etkisi için yeniden başlatma gerekir. "
-                "Devam edilsin mi?")
+                tr("Overclocking devre dışı bırakılacak. Etkisi için yeniden başlatma gerekir. "
+                "Devam edilsin mi?"))
         if not confirm(self.parent, "Overclocking", text):
             return
         ok, _ = self._call("Overclocking", self.client.enable_overdrive if enable
                            else self.client.disable_overdrive)
         if ok:
-            QMessageBox.information(self.parent, "Overclocking", "Tamamlandı. Yeniden başlatma gerekli.")
+            show_info(self.parent, "Overclocking", tr("Tamamlandı. Yeniden başlatma gerekli."))
             self._on_changed()
 
     def snapshot(self):
         ok, result = self._call("Snapshot", self.client.generate_snapshot)
         if ok:
-            QMessageBox.information(self.parent, "Snapshot oluşturuldu", str(result or "Tamamlandı."))
+            show_info(self.parent, tr("Snapshot oluşturuldu"), str(result or tr("Tamamlandı.")))
 
     def vbios(self):
         gid = self.get_gid()
@@ -749,33 +806,33 @@ class SystemActions:
         try:
             blob = vbios_to_bytes(data)
         except ValueError as exc:
-            QMessageBox.warning(self.parent, "VBIOS", str(exc))
+            show_warning(self.parent, "VBIOS", str(exc))
             return
-        path, _filter = QFileDialog.getSaveFileName(self.parent, "VBIOS'u kaydet", "vbios.rom")
+        path, _filter = QFileDialog.getSaveFileName(self.parent, tr("VBIOS'u kaydet"), "vbios.rom")
         if path:
             with open(path, "wb") as handle:
                 handle.write(blob)
-            QMessageBox.information(self.parent, "VBIOS", f"{len(blob)} bayt kaydedildi:\n{path}")
+            show_info(self.parent, "VBIOS", tr("{0} bayt kaydedildi:\n{1}").format(len(blob), path))
 
     def attach(self, attach):
         gid = self.get_gid()
         if not gid:
             return
         if not attach and not confirm(
-                self.parent, "GPU'yu ayır",
-                "GPU sürücüden ayrılacak (sanal makineye aktarım için); ekran gidebilir. "
-                "Devam edilsin mi?"):
+                self.parent, tr("GPU'yu ayır"),
+                tr("GPU sürücüden ayrılacak (sanal makineye aktarım için); ekran gidebilir. "
+                "Devam edilsin mi?")):
             return
-        ok, _ = self._call("GPU bağlantısı", self.client.reattach_gpu if attach
+        ok, _ = self._call(tr("GPU bağlantısı"), self.client.reattach_gpu if attach
                            else self.client.detach_gpu, gid)
         if ok:
             self._on_changed()
 
     def reset(self):
-        if not confirm(self.parent, "Ayarları sıfırla",
-                       "Tüm LACT ayarları ve profiller silinebilir. Devam edilsin mi?"):
+        if not confirm(self.parent, tr("Ayarları sıfırla"),
+                       tr("Tüm LACT ayarları ve profiller silinebilir. Devam edilsin mi?")):
             return
-        ok, _ = self._call("Sıfırlama", self.client.reset_config)
+        ok, _ = self._call(tr("Sıfırlama"), self.client.reset_config)
         if ok:
             self._on_changed()
 
@@ -786,25 +843,25 @@ def ask_service_action(parent, state):
     box = QMessageBox(parent)
     box.setIcon(QMessageBox.Icon.Question)
     if active and not enabled:
-        box.setWindowTitle("LACT servisi açılışta etkin değil")
-        box.setText("'lactd' servisi çalışıyor ama bilgisayar açılınca otomatik başlamıyor.")
-        box.setInformativeText("Etkinleştirirsen kaydettiğin ayarlar her açılışta uygulanır.\n"
-                               "Yönetici parolası istenecek.")
+        box.setWindowTitle(tr("LACT servisi açılışta etkin değil"))
+        box.setText(tr("'lactd' servisi çalışıyor ama bilgisayar açılınca otomatik başlamıyor."))
+        box.setInformativeText(tr("Etkinleştirirsen kaydettiğin ayarlar her açılışta uygulanır.\n"
+                               "Yönetici parolası istenecek."))
     else:
-        box.setWindowTitle("LACT servisi çalışmıyor")
-        box.setText("GPU ayarlarını uygulayan 'lactd' servisi çalışmıyor.")
-        box.setInformativeText("Servisi başlatayım mı? Açılışta da etkinleştirirsen kaydettiğin "
-                               "ayarlar her açılışta otomatik uygulanır.\nYönetici parolası istenecek.")
+        box.setWindowTitle(tr("LACT servisi çalışmıyor"))
+        box.setText(tr("GPU ayarlarını uygulayan 'lactd' servisi çalışmıyor."))
+        box.setInformativeText(tr("Servisi başlatayım mı? Açılışta da etkinleştirirsen kaydettiğin "
+                               "ayarlar her açılışta otomatik uygulanır.\nYönetici parolası istenecek."))
     enable_btn = start_btn = None
     if not enabled:
         enable_btn = box.addButton(
-            "Açılışta etkinleştir" if active else "Başlat ve açılışta etkinleştir",
+            tr("Açılışta etkinleştir") if active else tr("Başlat ve açılışta etkinleştir"),
             QMessageBox.ButtonRole.AcceptRole)
     if not active:
-        start_btn = box.addButton("Servisi başlat" if enabled else "Yalnızca şimdi başlat",
+        start_btn = box.addButton(tr("Servisi başlat") if enabled else tr("Yalnızca şimdi başlat"),
                                   QMessageBox.ButtonRole.AcceptRole if enabled
                                   else QMessageBox.ButtonRole.ActionRole)
-    box.addButton("Vazgeç", QMessageBox.ButtonRole.RejectRole)
+    box.addButton(tr("Vazgeç"), QMessageBox.ButtonRole.RejectRole)
     box.setDefaultButton(enable_btn or start_btn)
     box.exec()
     clicked = box.clickedButton()
@@ -821,14 +878,14 @@ class VulkanDialog(QDialog):
 
     def __init__(self, parent, api):
         super().__init__(parent)
-        self.setWindowTitle("Vulkan ayrıntıları")
+        self.setWindowTitle(tr("Vulkan ayrıntıları"))
         self.resize(560, 640)
         inst = (api.get("vulkan_instances") or [{}])[0]
         lay = QVBoxLayout(self)
         lay.addWidget(QLabel(f"{inst.get('device_name', DASH)} — Vulkan {inst.get('api_version', DASH)}"))
         tabs = QTabWidget()
-        for title, mapping in (("Özellikler", inst.get("features") or {}),
-                               ("Eklentiler", inst.get("extensions") or {})):
+        for title, mapping in ((tr("Özellikler"), inst.get("features") or {}),
+                               (tr("Eklentiler"), inst.get("extensions") or {})):
             enabled = sum(1 for on in mapping.values() if on)
             tabs.addTab(self._list_tab(mapping), f"{title} ({enabled}/{len(mapping)})")
         lay.addWidget(tabs)
@@ -838,7 +895,7 @@ class VulkanDialog(QDialog):
         page = QWidget()
         lay = QVBoxLayout(page)
         flt = QLineEdit()
-        flt.setPlaceholderText("Filtrele…")
+        flt.setPlaceholderText(tr("Filtrele…"))
         lst = QListWidget()
         for name, on in sorted(mapping.items()):
             lst.addItem(f"{'✓' if on else '✗'}  {name}")
